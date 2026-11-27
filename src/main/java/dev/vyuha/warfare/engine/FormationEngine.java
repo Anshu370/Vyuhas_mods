@@ -1,0 +1,47 @@
+package dev.vyuha.warfare.engine;
+import dev.vyuha.warfare.compatibility.RecruitsAdapter;
+import dev.vyuha.warfare.formations.Formation;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
+import java.util.*;
+public final class FormationEngine {
+    private record State(String dimension,List<UUID> ids){}
+    private static final Map<UUID,State> ACTIVE=new HashMap<>();
+    private record Frame(Vec3 anchor,Vec3 forward,Vec3 right){Vec3 world(FormationSlot s){return anchor.add(right.scale(s.lateral())).subtract(forward.scale(s.depth()));}}
+    private static Frame frame(ServerPlayer p,boolean linePreview){
+        Vec3 look=p.getLookAngle(), f=new Vec3(look.x,0,look.z);if(f.lengthSqr()<0.0001)f=new Vec3(0,0,1);else f=f.normalize();
+        return new Frame(linePreview?p.position().add(0,1,0):p.position().add(f.scale(5)),f,new Vec3(f.z,0,-f.x));
+    }
+    private static Vec3 safe(ServerLevel l,Vec3 pos){
+        int x=(int)Math.floor(pos.x),z=(int)Math.floor(pos.z),y=l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,x,z);
+        if(y<l.getMinBuildHeight()||y>=l.getMaxBuildHeight()-2)return null;
+        BlockPos b=new BlockPos(x,y,z);
+        if(!l.getBlockState(b).getCollisionShape(l,b).isEmpty()||!l.getBlockState(b.above()).getCollisionShape(l,b.above()).isEmpty()||!l.getBlockState(b.below()).blocksMotion())return null;
+        return new Vec3(x+.5,y,z+.5);
+    }
+    private static List<FormationSlot> lineSlots(int n){List<FormationSlot> s=new ArrayList<>();for(int i=0;i<n;i++)s.add(new FormationSlot(null,(i-(n-1)/2.0)*1.75,0));return s;}
+    public static int previewLine(ServerPlayer p,int n,CommandSourceStack src){Frame f=frame(p,true);for(FormationSlot s:lineSlots(n)){Vec3 v=f.world(s);p.serverLevel().sendParticles(ParticleTypes.HAPPY_VILLAGER,v.x,v.y,v.z,1,.08,.08,.08,0);}src.sendSuccess(()->Component.literal("Line preview: "+n+" slots"),false);return n;}
+    public static int preview(ServerPlayer p,Formation form,CommandSourceStack src){Frame f=frame(p,false);int valid=0;for(FormationSlot s:form.slots()){Vec3 v=safe(p.serverLevel(),f.world(s));if(v==null)continue;valid++;p.serverLevel().sendParticles(ParticleTypes.HAPPY_VILLAGER,v.x,v.y+.7,v.z,2,.08,.08,.08,0);}final int n=valid;src.sendSuccess(()->Component.literal(form.displayName()+" preview: "+n+"/"+form.slots().size()+" safe slots"),false);return n;}
+    public static int deploy(ServerPlayer p,int radius,Formation form,boolean full,CommandSourceStack src){
+        List<Mob> units=TroopDetector.detect(p,radius);if(units.isEmpty()){src.sendFailure(Component.literal("No commandable recruits within "+radius+" blocks."));return 0;}
+        Frame f=frame(p,false);List<SlotAllocator.Assignment<Mob>> assignments=new ArrayList<>();int reserveStart;
+        if(form==null){List<FormationSlot> slots=lineSlots(units.size());for(int i=0;i<units.size();i++)assignments.add(new SlotAllocator.Assignment<>(units.get(i),slots.get(i)));reserveStart=assignments.size();}
+        else{
+            Map<TroopType,List<Mob>> groups=TroopDetector.group(units);
+            if(full){List<String> missing=new ArrayList<>();for(var e:form.requirements().entrySet()){int n=groups.get(e.getKey()).size();if(n<e.getValue())missing.add(e.getKey()+" "+n+"/"+e.getValue());}if(!missing.isEmpty()){src.sendFailure(Component.literal("Missing: "+String.join(", ",missing)));return 0;}
+                for(FormationSlot s:form.slots())if(safe(p.serverLevel(),f.world(s))==null){src.sendFailure(Component.literal("Unsafe formation ground; deployment cancelled."));return 0;}}
+            var plan=SlotAllocator.allocate(groups,form.slots());assignments.addAll(plan.assignments());reserveStart=assignments.size();List<FormationSlot> reserve=ReserveManager.slots(plan.surplus().size(),form.footprint());for(int i=0;i<reserve.size();i++)assignments.add(new SlotAllocator.Assignment<>(plan.surplus().get(i),reserve.get(i)));
+        }
+        List<UUID> ids=new ArrayList<>();int reserves=0;for(int i=0;i<assignments.size();i++){var a=assignments.get(i);Vec3 target=safe(p.serverLevel(),f.world(a.slot()));if(target!=null&&RecruitsAdapter.assign(a.unit(),p,target,i)){ids.add(a.unit().getUUID());if(i>=reserveStart)reserves++;p.serverLevel().sendParticles(ParticleTypes.HAPPY_VILLAGER,target.x,target.y+.7,target.z,1,.05,.05,.05,0);}}
+        ACTIVE.put(p.getUUID(),new State(p.serverLevel().dimension().location().toString(),ids));final int r=reserves;src.sendSuccess(()->Component.literal((form==null?"Battle line":form.displayName())+": assigned "+ids.size()+"/"+units.size()+"; reserve "+r+"; skipped "+(units.size()-ids.size())),false);return ids.size();
+    }
+    public static int release(ServerPlayer p,CommandSourceStack src){State state=ACTIVE.get(p.getUUID());if(state==null||!state.dimension.equals(p.serverLevel().dimension().location().toString())){src.sendFailure(Component.literal("No tracked formation in this dimension."));return 0;}int n=0;List<UUID> remaining=new ArrayList<>();for(UUID id:state.ids){Entity e=p.serverLevel().getEntity(id);if(e instanceof Mob m&&RecruitsAdapter.isRecruit(m)&&RecruitsAdapter.release(m,p))n++;else remaining.add(id);}if(remaining.isEmpty())ACTIVE.remove(p.getUUID());else ACTIVE.put(p.getUUID(),new State(state.dimension,remaining));final int count=n;src.sendSuccess(()->Component.literal("Released "+count+" recruits; unresolved "+remaining.size()),false);return n;}
+}
