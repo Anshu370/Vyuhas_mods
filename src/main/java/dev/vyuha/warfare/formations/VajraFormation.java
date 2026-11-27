@@ -6,7 +6,7 @@ public final class VajraFormation implements Formation {
     public VajraFormation() {
         List<FormationSlot> out = new ArrayList<>();
         infantry(out,TroopType.SHIELDMAN,20);
-        cavalry(out,22);
+        cavalry(out,25); // 35-block radius; inner infantry stays unchanged
         infantry(out,TroopType.RECRUIT,16);
         infantry(out,TroopType.BOWMAN,10);
         infantry(out,TroopType.CROSSBOWMAN,8);
@@ -15,7 +15,7 @@ public final class VajraFormation implements Formation {
     }
     public String id(){return "vajra";}
     public String displayName(){return "Vajravyūha";}
-    public int footprint(){return 64;}
+    public int footprint(){return 72;}
     public List<FormationSlot> slots(){return blueprint;}
     private static void point(List<FormationSlot> out,TroopType type,double row,double col){
         out.add(new FormationSlot(type,col*1.4,row*1.4));
