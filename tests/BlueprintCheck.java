@@ -25,6 +25,20 @@ public class BlueprintCheck {
         }
         if(corners!=4||minimum-Math.sqrt(2)<2)throw new AssertionError("Spacing/corners");
         System.out.printf(Locale.ROOT,"Minimum cavalry-shield distance %.3f; guaranteed snapped target distance >= %.3f blocks%n",minimum,minimum-Math.sqrt(2));
+        int outerNomads=0,innerNomads=0,outerCorners=0,innerCorners=0;
+        double nomadGap=Double.POSITIVE_INFINITY;
+        for(var n:f.slots()) if(n.type()==TroopType.NOMAD){
+            double r=Math.abs(n.lateral())+Math.abs(n.depth());
+            boolean corner=Math.abs(n.lateral())<1e-8||Math.abs(n.depth())<1e-8;
+            if(Math.abs(r-18.2)<1e-8){
+                outerNomads++; if(corner)outerCorners++;
+                for(var s:f.slots()) if(s.type()==TroopType.RECRUIT||s.type()==TroopType.BOWMAN)
+                    nomadGap=Math.min(nomadGap,Math.hypot(n.lateral()-s.lateral(),n.depth()-s.depth()));
+            } else if(Math.abs(r-5.6)<1e-8){innerNomads++; if(corner)innerCorners++;}
+            else throw new AssertionError("Unexpected Nomad radius");
+        }
+        if(outerNomads!=12||innerNomads!=12||outerCorners!=4||innerCorners!=4||nomadGap<2.9)throw new AssertionError("Nomad rings");
+        System.out.printf(Locale.ROOT,"Minimum outer Nomad to adjacent infantry target distance %.3f blocks before snapping%n",nomadGap);
         Map<TroopType,List<Integer>> groups=new EnumMap<>(TroopType.class);
         groups.put(TroopType.HORSEMAN,java.util.stream.IntStream.range(0,50).boxed().toList());
         groups.put(TroopType.NOMAD,List.of(100,101));

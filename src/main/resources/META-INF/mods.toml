@@ -3,7 +3,7 @@ loaderVersion="[47,)"
 license="MIT"
 [[mods]]
 modId="vyuha_warfare"
-version="1.2.1"
+version="1.2.2"
 displayName="Mahabharata Vyūha Warfare"
 authors="Vyūha Warfare contributors"
 description='''Common formation engine for Villager Recruits.'''

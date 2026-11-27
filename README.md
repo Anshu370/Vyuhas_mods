@@ -1,8 +1,8 @@
-# Mahabharata Vyūha Warfare 1.2.1
+# Mahabharata Vyūha Warfare 1.2.2
 Forge 1.20.1 / Java 17. Common formation engine refactor based on the 1.1.2 Vajra geometry from the repository. No Recruits code bundled.
 
 ## Build
-Upload the contents (including `src`, Gradle files and `.github`) into your existing repository. If an existing build workflow has a different filename, keep just one workflow. Run the Forge build using GitHub Actions, or `gradle build --no-daemon` with Gradle 8.8 and Java 17. Remove older mod jars before installation. The metadata and Gradle version are both 1.2.1.
+Upload the contents (including `src`, Gradle files and `.github`) into your existing repository. If an existing build workflow has a different filename, keep just one workflow. Run the Forge build using GitHub Actions, or `gradle build --no-daemon` with Gradle 8.8 and Java 17. Remove older mod jars before installation. The metadata and Gradle version are both 1.2.2.
 
 ## Commands
 - `/vyuha list`
@@ -23,3 +23,6 @@ Formation and FormationRegistry provide reusable role-tagged local slots. VajraF
 
 ## 1.2.1 spacing patch
 The 44 cavalry slots retain 10 per slope and four corner guards. The shield ring radius remains 28 blocks. Minimum continuous perpendicular separation is 7/sqrt(2) blocks; block snapping can reduce pairwise horizontal separation by at most sqrt(2), leaving more than 3.5 blocks between cavalry and shield target centers at any yaw. Reserve placement uses the updated footprint automatically. This is target-center spacing, not a guarantee of entity movement or physical clearance.
+
+## 1.2.2 Nomad midpoint patch
+Only the outer Nomad ring moves, from grid radius 12 to 13 (18.2 blocks along the axes), exactly halfway between Recruit radius 16 and Bowman radius 10. The inner Nomad ring stays at 4. Both contain 12 slots with four corners and two per edge. The continuous perpendicular distance to each adjacent infantry ring is approximately 2.97 blocks; block snapping and entity movement can reduce physical clearance. The 72 × 72 footprint and all other slots remain unchanged.

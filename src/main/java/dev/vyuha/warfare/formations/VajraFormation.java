@@ -10,7 +10,8 @@ public final class VajraFormation implements Formation {
         infantry(out,TroopType.RECRUIT,16);
         infantry(out,TroopType.BOWMAN,10);
         infantry(out,TroopType.CROSSBOWMAN,8);
-        nomads(out,12); nomads(out,4);
+        // Midpoint between Recruit (16) and Bowman (10) rings.
+        nomads(out,13); nomads(out,4);
         blueprint=List.copyOf(out);
     }
     public String id(){return "vajra";}
