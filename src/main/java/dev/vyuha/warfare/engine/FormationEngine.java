@@ -64,7 +64,13 @@ public final class FormationEngine {
             var staging=RegimentAssembler.plan(groups,footprint);
             Set<Vec3> used=new HashSet<>(); List<DeploymentManager.Order> assembly=new ArrayList<>();
             for(var a:staging)assembly.add(order(p,f,a,assembly.size(),used));
-            phases.add(new DeploymentManager.Phase("Assembling regiments",assembly));
+            for(TroopType type:RegimentAssembler.order()){
+                List<DeploymentManager.Order> regiment=assembly.stream().filter(o->o.type()==type)
+                    .sorted(Comparator.comparingDouble((DeploymentManager.Order o)->o.target().subtract(f.anchor()).dot(f.forward())).reversed()).toList();
+                // Farthest rear rows first (depth increases opposite forward).
+                List<DeploymentManager.Order> ordered=new ArrayList<>(regiment); Collections.reverse(ordered);
+                if(!ordered.isEmpty())phases.add(new DeploymentManager.Phase("Assembling "+type,ordered));
+            }
             if(form!=null){
                 if(full)for(var slot:form.slots())if(safe(p.serverLevel(),f.world(slot))==null)throw new IllegalArgumentException("unsafe full formation slot");
                 var plan=SlotAllocator.allocate(groups,form.slots().stream().sorted(Comparator.comparingInt(form::deploymentPhase)).toList());
@@ -78,7 +84,7 @@ public final class FormationEngine {
         }catch(IllegalArgumentException e){src.sendFailure(Component.literal("Deployment cancelled before movement: "+e.getMessage()));return 0;}
         Set<UUID> ids=new LinkedHashSet<>();for(Mob m:units)ids.add(m.getUUID());
         ACTIVE.put(p.getUUID(),new State(p.serverLevel().dimension().location().toString(),new ArrayList<>(ids)));
-        DeploymentManager.start(p,phases,ids);return units.size();
+        DeploymentManager.start(p,phases,ids,f.anchor(),f.forward(),f.right());return units.size();
     }
     private static DeploymentManager.Order order(ServerPlayer p,Frame f,SlotAllocator.Assignment<Mob> a,int index,Set<Vec3> used){
         Vec3 target=safe(p.serverLevel(),f.world(a.slot()));

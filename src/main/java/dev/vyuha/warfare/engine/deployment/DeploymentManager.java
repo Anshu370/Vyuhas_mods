@@ -20,19 +20,22 @@ public final class DeploymentManager {
     public record Order(UUID id,TroopType type,Vec3 target,int index) {}
     public record Phase(String name,List<Order> orders) {}
     private static final Map<UUID,Session> SESSIONS=new HashMap<>();
-    private static final int INTERVAL=10, TIMEOUT=2400, STUCK=100, RETRIES=3;
+    private static final int INTERVAL=10, TIMEOUT=6000, STUCK=300, RETRIES=5;
     private static final class Moving {
-        final Order order; double best=Double.POSITIVE_INFINITY; int lastProgress,retries,stable;
-        Moving(Order order,int tick){this.order=order;lastProgress=tick;}
+        final Order order; final List<Vec3> route; int waypoint; double best=Double.POSITIVE_INFINITY; int lastProgress,retries,stable;
+        Moving(Order order,int tick,List<Vec3> route){this.order=order;this.route=route;lastProgress=tick;}
+        Vec3 target(){return route.get(waypoint);}
     }
     private static final class Session {
-        final ServerLevel level; final List<Phase> phases; final Set<UUID> ids;
+        final ServerLevel level; final Vec3 anchor,forward,right; final List<Phase> phases; final Set<UUID> ids;
         final List<Moving> moving=new ArrayList<>(); int phase,cursor,tick,phaseStart;
-        Session(ServerLevel level,List<Phase> phases,Set<UUID> ids){this.level=level;this.phases=phases;this.ids=ids;}
+        Session(ServerLevel level,List<Phase> phases,Set<UUID> ids,Vec3 anchor,Vec3 forward,Vec3 right){this.level=level;this.phases=phases;this.ids=ids;this.anchor=anchor;this.forward=forward;this.right=right;}
     }
     public static boolean active(ServerPlayer p){return SESSIONS.containsKey(p.getUUID());}
-    public static void start(ServerPlayer p,List<Phase> phases,Set<UUID> ids){
-        SESSIONS.put(p.getUUID(),new Session(p.serverLevel(),List.copyOf(phases),Set.copyOf(ids)));
+    public static void start(ServerPlayer p,List<Phase> phases,Set<UUID> ids,Vec3 anchor,Vec3 forward,Vec3 right){
+        Session session=new Session(p.serverLevel(),List.copyOf(phases),Set.copyOf(ids),anchor,forward,right);
+        freeze(session,p);
+        SESSIONS.put(p.getUUID(),session);
         message(p,"Starting "+phases.get(0).name()+" ("+phases.get(0).orders().size()+" troops)");
     }
     private static void message(ServerPlayer p,String text){p.sendSystemMessage(Component.literal("[Vyuha] "+text));}
@@ -58,28 +61,62 @@ public final class DeploymentManager {
         for(Iterator<Moving> it=s.moving.iterator();it.hasNext();){
             Moving m=it.next();
             if(!(s.level.getEntity(m.order.id()) instanceof Mob unit)||!unit.isAlive()||!RecruitsAdapter.canCommand(unit,p)){fail(s,p,"recruit unavailable or no longer commandable: "+m.order.id());return;}
-            double distance=unit.position().distanceTo(m.order.target());
-            if(distance<=1){if(++m.stable>=2){it.remove();continue;}}else m.stable=0;
+            double distance=unit.position().distanceTo(m.target());
+            double tolerance=ph.name().startsWith("Assembling")?(RegimentAssembler.mounted(m.order.type())?2:1.5):1;
+            if(m.waypoint<m.route.size()-1)tolerance=1;
+            if(distance<=tolerance){if(++m.stable>=2){
+                if(m.waypoint+1==m.route.size()){it.remove();continue;}
+                m.waypoint++;m.stable=0;m.best=Double.POSITIVE_INFINITY;m.lastProgress=s.tick;m.retries=0;
+                if(!RecruitsAdapter.assign(unit,p,m.target(),m.order.index())){fail(s,p,"waypoint assignment failed");return;}continue;
+            }}else m.stable=0;
             if(distance<m.best-.25){m.best=distance;m.lastProgress=s.tick;}
             if(s.tick-m.lastProgress>=STUCK){
                 if(m.retries>=RETRIES){fail(s,p,"recruit stuck in "+ph.name()+": "+m.order.id());return;}
-                if(!RecruitsAdapter.assign(unit,p,m.order.target(),m.order.index())){fail(s,p,"native retry failed");return;}
+                if(!RecruitsAdapter.assign(unit,p,m.target(),m.order.index())){fail(s,p,"native retry failed");return;}
                 m.retries++;m.lastProgress=s.tick;m.best=distance;
             }
         }
+        // Strict batch barrier: no new batch until every current traveller settles.
+        if(!s.moving.isEmpty())return;
         int infantry=0,mounted=0;
         while(s.cursor<ph.orders().size()){
             Order o=ph.orders().get(s.cursor); boolean horse=RegimentAssembler.mounted(o.type());
             if(horse?mounted>=4:infantry>=8)break;
-            if(!(s.level.getEntity(o.id()) instanceof Mob unit)||!unit.isAlive()||!RecruitsAdapter.assign(unit,p,o.target(),o.index())){fail(s,p,"native assignment failed or recruit unavailable: "+o.id());return;}
+            if(!(s.level.getEntity(o.id()) instanceof Mob unit)||!unit.isAlive()){fail(s,p,"recruit unavailable: "+o.id());return;}
+            List<Vec3> route;
+            try{route=route(s,unit,o);}catch(IllegalArgumentException ex){fail(s,p,ex.getMessage());return;}
+            if(!RecruitsAdapter.assign(unit,p,route.get(0),o.index())){fail(s,p,"native assignment failed: "+o.id());return;}
             if(horse)mounted++;else infantry++;
-            s.moving.add(new Moving(o,s.tick));s.cursor++;
+            s.moving.add(new Moving(o,s.tick,route));s.cursor++;
         }
         if(s.cursor==ph.orders().size()&&s.moving.isEmpty()){
             message(p,ph.name()+" complete ("+ph.orders().size()+" troops settled)");
             if(++s.phase==s.phases.size()){SESSIONS.remove(p.getUUID());message(p,"Deployment complete.");return;}
             s.cursor=0;s.phaseStart=s.tick;message(p,"Starting "+s.phases.get(s.phase).name());
         }
+    }
+    private static WaypointPlanner.Point local(Session s,Vec3 v){Vec3 d=v.subtract(s.anchor);return new WaypointPlanner.Point(d.dot(s.right),-d.dot(s.forward));}
+    private static List<Vec3> route(Session s,Mob unit,Order order){
+        List<WaypointPlanner.Zone> zones=new ArrayList<>();
+        // Only staging rectangles with troops still waiting there are obstacles.
+        Set<UUID> departed=new HashSet<>();
+        for(int i=0;i<s.phase;i++)if(!s.phases.get(i).name().startsWith("Assembling"))for(Order o:s.phases.get(i).orders())departed.add(o.id());
+        for(int i=0;i<s.phase;i++){
+            Phase phase=s.phases.get(i);if(!phase.name().startsWith("Assembling")||phase.orders().isEmpty()||phase.orders().get(0).type()==order.type())continue;
+            double minX=Double.POSITIVE_INFINITY,minZ=minX,maxX=Double.NEGATIVE_INFINITY,maxZ=maxX;
+            for(Order o:phase.orders())if(!departed.contains(o.id())){var q=local(s,o.target());minX=Math.min(minX,q.x());maxX=Math.max(maxX,q.x());minZ=Math.min(minZ,q.z());maxZ=Math.max(maxZ,q.z());}
+            if(Double.isFinite(minX))zones.add(new WaypointPlanner.Zone(minX-2,minZ-2,maxX+2,maxZ+2));
+        }
+        var path=WaypointPlanner.route(local(s,unit.position()),local(s,order.target()),zones);List<Vec3> result=new ArrayList<>();
+        for(int i=0;i<path.size()-1;i++){
+            var q=path.get(i);Vec3 v=s.anchor.add(s.right.scale(q.x())).subtract(s.forward.scale(q.z()));
+            int x=(int)Math.floor(v.x),z=(int)Math.floor(v.z);var b=new net.minecraft.core.BlockPos(x,s.level.getMinBuildHeight(),z);
+            if(!s.level.hasChunkAt(b))throw new IllegalArgumentException("unloaded corridor waypoint");
+            int y=s.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,x,z);b=new net.minecraft.core.BlockPos(x,y,z);
+            if(y<s.level.getMinBuildHeight()||y>=s.level.getMaxBuildHeight()-2||!s.level.getBlockState(b).getCollisionShape(s.level,b).isEmpty()||!s.level.getBlockState(b.above()).getCollisionShape(s.level,b.above()).isEmpty()||!s.level.getBlockState(b.below()).blocksMotion())throw new IllegalArgumentException("unsafe corridor waypoint");
+            result.add(new Vec3(v.x,y,v.z));
+        }
+        result.add(order.target());return result;
     }
     @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent event){if(event.getEntity() instanceof ServerPlayer p)cancel(p);}
     @SubscribeEvent public static void stopped(ServerStoppedEvent event){SESSIONS.clear();FormationEngine.clearTracking();}
