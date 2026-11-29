@@ -6,6 +6,7 @@ public interface Formation {
     String displayName();
     int footprint();
     List<FormationSlot> slots();
+    default int deploymentPhase(FormationSlot slot) { return 1; }
     default Map<TroopType,Integer> requirements() {
         Map<TroopType,Integer> counts = new EnumMap<>(TroopType.class);
         for (TroopType t: TroopType.values()) counts.put(t,0);

@@ -4,5 +4,5 @@ import com.mojang.logging.LogUtils;
 @Mod(VyuhaWarfare.MOD_ID)
 public class VyuhaWarfare {
     public static final String MOD_ID = "vyuha_warfare";
-    public VyuhaWarfare() { LogUtils.getLogger().info("Vyūha Warfare 1.2.2 common formation engine loaded"); }
+    public VyuhaWarfare() { LogUtils.getLogger().info("Vyūha Warfare 1.3.0 common formation engine loaded"); }
 }

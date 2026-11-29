@@ -18,6 +18,13 @@ public final class VajraFormation implements Formation {
     public String displayName(){return "Vajravyūha";}
     public int footprint(){return 72;}
     public List<FormationSlot> slots(){return blueprint;}
+    public int deploymentPhase(FormationSlot slot) {
+        return switch(slot.type()) {
+            case NOMAD -> Math.abs(slot.lateral())+Math.abs(slot.depth()) < 10 ? 1 : 4;
+            case CROSSBOWMAN -> 2; case BOWMAN -> 3; case RECRUIT -> 5;
+            case SHIELDMAN -> 6; case HORSEMAN -> 7;
+        };
+    }
     private static void point(List<FormationSlot> out,TroopType type,double row,double col){
         out.add(new FormationSlot(type,col*1.4,row*1.4));
     }

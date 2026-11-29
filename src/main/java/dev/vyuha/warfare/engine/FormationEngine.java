@@ -12,6 +12,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
+import dev.vyuha.warfare.engine.deployment.*;
 public final class FormationEngine {
     private record State(String dimension,List<UUID> ids){}
     private static final Map<UUID,State> ACTIVE=new HashMap<>();
@@ -21,7 +22,9 @@ public final class FormationEngine {
         return new Frame(linePreview?p.position().add(0,1,0):p.position().add(f.scale(5)),f,new Vec3(f.z,0,-f.x));
     }
     private static Vec3 safe(ServerLevel l,Vec3 pos){
-        int x=(int)Math.floor(pos.x),z=(int)Math.floor(pos.z),y=l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,x,z);
+        int x=(int)Math.floor(pos.x),z=(int)Math.floor(pos.z);
+        if(!l.hasChunkAt(new BlockPos(x,l.getMinBuildHeight(),z)))return null;
+        int y=l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,x,z);
         if(y<l.getMinBuildHeight()||y>=l.getMaxBuildHeight()-2)return null;
         BlockPos b=new BlockPos(x,y,z);
         if(!l.getBlockState(b).getCollisionShape(l,b).isEmpty()||!l.getBlockState(b.above()).getCollisionShape(l,b.above()).isEmpty()||!l.getBlockState(b.below()).blocksMotion())return null;
@@ -31,6 +34,7 @@ public final class FormationEngine {
     public static int previewLine(ServerPlayer p,int n,CommandSourceStack src){Frame f=frame(p,true);for(FormationSlot s:lineSlots(n)){Vec3 v=f.world(s);p.serverLevel().sendParticles(ParticleTypes.HAPPY_VILLAGER,v.x,v.y,v.z,1,.08,.08,.08,0);}src.sendSuccess(()->Component.literal("Line preview: "+n+" slots"),false);return n;}
     public static int preview(ServerPlayer p,Formation form,CommandSourceStack src){Frame f=frame(p,false);int valid=0;for(FormationSlot s:form.slots()){Vec3 v=safe(p.serverLevel(),f.world(s));if(v==null)continue;valid++;p.serverLevel().sendParticles(ParticleTypes.HAPPY_VILLAGER,v.x,v.y+.7,v.z,2,.08,.08,.08,0);}final int n=valid;src.sendSuccess(()->Component.literal(form.displayName()+" preview: "+n+"/"+form.slots().size()+" safe slots"),false);return n;}
     public static int deploy(ServerPlayer p,int radius,Formation form,boolean full,CommandSourceStack src){
+        if(DeploymentManager.active(p)){src.sendFailure(Component.literal("Deployment active; cancel first."));return 0;}
         List<Mob> units=TroopDetector.detect(p,radius);if(units.isEmpty()){src.sendFailure(Component.literal("No commandable recruits within "+radius+" blocks."));return 0;}
         Frame f=frame(p,false);List<SlotAllocator.Assignment<Mob>> assignments=new ArrayList<>();int reserveStart;
         if(form==null){List<FormationSlot> slots=lineSlots(units.size());for(int i=0;i<units.size();i++)assignments.add(new SlotAllocator.Assignment<>(units.get(i),slots.get(i)));reserveStart=assignments.size();}
@@ -43,5 +47,45 @@ public final class FormationEngine {
         List<UUID> ids=new ArrayList<>();int reserves=0;for(int i=0;i<assignments.size();i++){var a=assignments.get(i);Vec3 target=safe(p.serverLevel(),f.world(a.slot()));if(target!=null&&RecruitsAdapter.assign(a.unit(),p,target,i)){ids.add(a.unit().getUUID());if(i>=reserveStart)reserves++;p.serverLevel().sendParticles(ParticleTypes.HAPPY_VILLAGER,target.x,target.y+.7,target.z,1,.05,.05,.05,0);}}
         ACTIVE.put(p.getUUID(),new State(p.serverLevel().dimension().location().toString(),ids));final int r=reserves;src.sendSuccess(()->Component.literal((form==null?"Battle line":form.displayName())+": assigned "+ids.size()+"/"+units.size()+"; reserve "+r+"; skipped "+(units.size()-ids.size())),false);return ids.size();
     }
-    public static int release(ServerPlayer p,CommandSourceStack src){State state=ACTIVE.get(p.getUUID());if(state==null||!state.dimension.equals(p.serverLevel().dimension().location().toString())){src.sendFailure(Component.literal("No tracked formation in this dimension."));return 0;}int n=0;List<UUID> remaining=new ArrayList<>();for(UUID id:state.ids){Entity e=p.serverLevel().getEntity(id);if(e instanceof Mob m&&RecruitsAdapter.isRecruit(m)&&RecruitsAdapter.release(m,p))n++;else remaining.add(id);}if(remaining.isEmpty())ACTIVE.remove(p.getUUID());else ACTIVE.put(p.getUUID(),new State(state.dimension,remaining));final int count=n;src.sendSuccess(()->Component.literal("Released "+count+" recruits; unresolved "+remaining.size()),false);return n;}
+    public static int sequential(ServerPlayer p,int radius,Formation form,boolean full,CommandSourceStack src){
+        if(DeploymentManager.active(p)){src.sendFailure(Component.literal("Deployment active; cancel first."));return 0;}
+        List<Mob> units=TroopDetector.detect(p,radius);
+        if(units.isEmpty()){src.sendFailure(Component.literal("No commandable recruits."));return 0;}
+        var groups=TroopDetector.group(units); Frame f=frame(p,false);
+        int footprint=form==null?72:form.footprint();
+        if(form!=null&&full){
+            List<String> missing=new ArrayList<>();
+            for(var e:form.requirements().entrySet())if(groups.get(e.getKey()).size()<e.getValue())missing.add(e.getKey()+" "+groups.get(e.getKey()).size()+"/"+e.getValue());
+            if(!missing.isEmpty()){src.sendFailure(Component.literal("Missing: "+String.join(", ",missing)));return 0;}
+        }
+        List<DeploymentManager.Phase> phases=new ArrayList<>();
+        try {
+            // Validate all staging and final targets before sending any orders.
+            var staging=RegimentAssembler.plan(groups,footprint);
+            Set<Vec3> used=new HashSet<>(); List<DeploymentManager.Order> assembly=new ArrayList<>();
+            for(var a:staging)assembly.add(order(p,f,a,assembly.size(),used));
+            phases.add(new DeploymentManager.Phase("Assembling regiments",assembly));
+            if(form!=null){
+                if(full)for(var slot:form.slots())if(safe(p.serverLevel(),f.world(slot))==null)throw new IllegalArgumentException("unsafe full formation slot");
+                var plan=SlotAllocator.allocate(groups,form.slots().stream().sorted(Comparator.comparingInt(form::deploymentPhase)).toList());
+                used.clear(); Map<Integer,List<DeploymentManager.Order>> layers=new TreeMap<>(); int i=0;
+                for(var a:plan.assignments())layers.computeIfAbsent(form.deploymentPhase(a.slot()),k->new ArrayList<>()).add(order(p,f,a,i++,used));
+                for(var e:layers.entrySet())phases.add(new DeploymentManager.Phase("Layer "+e.getKey()+" ("+e.getValue().get(0).type()+")",e.getValue()));
+                var reserve=ReserveManager.slots(plan.surplus().size(),footprint); List<DeploymentManager.Order> extra=new ArrayList<>();
+                for(int j=0;j<reserve.size();j++)extra.add(order(p,f,new SlotAllocator.Assignment<>(plan.surplus().get(j),reserve.get(j)),i++,used));
+                if(!extra.isEmpty())phases.add(new DeploymentManager.Phase("Rear reserve",extra));
+            }
+        }catch(IllegalArgumentException e){src.sendFailure(Component.literal("Deployment cancelled before movement: "+e.getMessage()));return 0;}
+        Set<UUID> ids=new LinkedHashSet<>();for(Mob m:units)ids.add(m.getUUID());
+        ACTIVE.put(p.getUUID(),new State(p.serverLevel().dimension().location().toString(),new ArrayList<>(ids)));
+        DeploymentManager.start(p,phases,ids);return units.size();
+    }
+    private static DeploymentManager.Order order(ServerPlayer p,Frame f,SlotAllocator.Assignment<Mob> a,int index,Set<Vec3> used){
+        Vec3 target=safe(p.serverLevel(),f.world(a.slot()));
+        if(target==null)throw new IllegalArgumentException("unsafe or unloaded target near "+f.world(a.slot()));
+        if(!used.add(target))throw new IllegalArgumentException("duplicate snapped target "+target+"; try a different facing");
+        return new DeploymentManager.Order(a.unit().getUUID(),RecruitsAdapter.classify(a.unit()),target,index);
+    }
+    public static void clearTracking(){ACTIVE.clear();}
+    public static int release(ServerPlayer p,CommandSourceStack src){DeploymentManager.cancel(p);State state=ACTIVE.get(p.getUUID());if(state==null||!state.dimension.equals(p.serverLevel().dimension().location().toString())){src.sendFailure(Component.literal("No tracked formation in this dimension."));return 0;}int n=0;List<UUID> remaining=new ArrayList<>();for(UUID id:state.ids){Entity e=p.serverLevel().getEntity(id);if(e instanceof Mob m&&RecruitsAdapter.isRecruit(m)&&RecruitsAdapter.release(m,p))n++;else remaining.add(id);}if(remaining.isEmpty())ACTIVE.remove(p.getUUID());else ACTIVE.put(p.getUUID(),new State(state.dimension,remaining));final int count=n;src.sendSuccess(()->Component.literal("Released "+count+" recruits; unresolved "+remaining.size()),false);return n;}
 }
