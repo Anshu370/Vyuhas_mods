@@ -52,7 +52,7 @@ public final class FormationEngine {
         List<Mob> units=TroopDetector.detect(p,radius);
         if(units.isEmpty()){src.sendFailure(Component.literal("No commandable recruits."));return 0;}
         var groups=TroopDetector.group(units); Frame f=frame(p,false);
-        int footprint=form==null?72:form.footprint();
+        int footprint=form==null?0:form.footprint();
         if(form!=null&&full){
             List<String> missing=new ArrayList<>();
             for(var e:form.requirements().entrySet())if(groups.get(e.getKey()).size()<e.getValue())missing.add(e.getKey()+" "+groups.get(e.getKey()).size()+"/"+e.getValue());

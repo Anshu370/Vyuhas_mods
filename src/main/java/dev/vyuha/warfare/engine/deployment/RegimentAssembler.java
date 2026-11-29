@@ -22,7 +22,7 @@ public final class RegimentAssembler {
             int col=i%3,row=i/3; double x=left;
             for(int j=0;j<col;j++)x+=widths[j]+8;
             x+=widths[col]/2;
-            double depth=footprint/2.0+8+spacing[i]/2+(row==0?0:heights[0]+8);
+            double depth=footprint/2.0+(footprint==0?3:8)+spacing[i]/2+(row==0?0:heights[0]+8);
             List<T> group=groups.getOrDefault(ORDER[i],List.of());
             for(int j=0;j<group.size();j++){
                 int rowCount=Math.min(cols[i],group.size()-(j/cols[i])*cols[i]);

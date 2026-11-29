@@ -1,8 +1,8 @@
-# Mahabharata Vyūha Warfare 1.3.1
+# Mahabharata Vyūha Warfare 1.3.2
 Forge 1.20.1 / Java 17. Common formation engine refactor based on the 1.1.2 Vajra geometry from the repository. No Recruits code bundled.
 
 ## Build
-Upload the contents (including `src`, Gradle files and `.github`) into your existing repository. If an existing build workflow has a different filename, keep just one workflow. Run the Forge build using GitHub Actions, or `gradle build --no-daemon` with Gradle 8.8 and Java 17. Remove older mod jars before installation. The metadata and Gradle version are both 1.3.1.
+Upload the contents (including `src`, Gradle files and `.github`) into your existing repository. If an existing build workflow has a different filename, keep just one workflow. Run the Forge build using GitHub Actions, or `gradle build --no-daemon` with Gradle 8.8 and Java 17. Remove older mod jars before installation. The metadata and Gradle version are both 1.3.2.
 
 ## Commands
 - `/vyuha list`
@@ -38,3 +38,10 @@ Standalone tests: compile with `javac --release 17` the pure Java engine classes
 
 ## 1.3.1 regiment traffic management (supersedes 1.3.0 movement settings)
 Assembly runs in separate phases: Horseman, Shieldman, Recruit, Bowman, Crossbowman, Nomad. All detected units receive a hold-at-current-position order first. Each batch must settle before the next batch starts (8 infantry or 4 mounted in a homogeneous phase). Staging spacing is 3 blocks infantry, 4 mounted, with 8-block gaps. Completed staging regiment bounds are treated as padded rectangles in the original local frame; a visibility-graph waypoint planner routes around them, including during final deployment while other regiments remain staged. This is best-effort routing, not a native pathfinding override: waiting scattered troops, moving troops, same-regiment troops, final rings and intervening terrain are not modeled as hard obstacles. Waypoints are checked for loaded safe ground when issued. The native AI can still take shortcuts. Stuck detection is 300 ticks, five retries per waypoint, timeout 6000 ticks per phase; a failure still safely stops deployment rather than declaring an incomplete phase successful. Staging arrival tolerance is 1.5 infantry / 2 mounted; final slots and intermediate waypoints use 1 block. Large armies need a larger loaded staging area; increase simulation distance as appropriate. Existing Vajra geometry and commands are unchanged. Run BlueprintCheck, DeploymentCheck and WaypointCheck with javac 17, adding WaypointPlanner.java to the compilation. All three passed locally; Forge compile and in-game movement remain untested.
+
+## 1.3.2 adaptive movement (supersedes 1.3.1 batching)
+- Whole regiments receive orders together; subsequent assembly starts at 90% arrival only if remaining planned travel corridors do not overlap (conservative 4-block clearance).
+- Earlier travellers remain tracked independently, with their own waypoint, retry and travel timeout. All must settle before final layers begin. Final layers deploy as whole groups and wait for actual arrival before the next layer.
+- `/vyuha assemble 128` uses compact staging 41 blocks closer to the command anchor; no empty Vajra footprint is reserved. Formation deployment retains its original rear staging area.
+- Routing is based on planned waypoint segments, not live navigation paths. Shared waypoints and native shortcuts can still cause congestion; this is not a guarantee of collision-free marching or exact synchronized lines.
+- Existing failure policy remains: exhausted retries stop the session safely. Forge compilation and live Minecraft validation remain necessary.
