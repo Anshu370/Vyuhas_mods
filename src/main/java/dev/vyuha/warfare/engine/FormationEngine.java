@@ -86,9 +86,12 @@ public final class FormationEngine {
                 double reserveShift=Math.max(0,rear+8-(footprint/2.0+6));
                 reserve=reserve.stream().map(a->new FormationSlot(a.type(),a.lateral(),-a.depth()-reserveShift)).toList();
                 if(full)for(var slot:form.slots())if(safe(p.serverLevel(),battlefield.world(slot))==null)throw new IllegalArgumentException("unsafe full formation slot");
-                used.clear(); Map<Integer,List<DeploymentManager.Order>> layers=new TreeMap<>(); int i=0;
-                for(var a:plan.assignments())layers.computeIfAbsent(form.deploymentPhase(a.slot()),k->new ArrayList<>()).add(order(p,battlefield,a,i++,used));
-                for(var e:layers.entrySet())phases.add(new DeploymentManager.Phase("Layer "+e.getKey()+" ("+e.getValue().get(0).type()+")",e.getValue()));
+                used.clear(); int i=0;
+                for(var group:LayerScheduler.schedule(form,plan.assignments())){
+                    List<DeploymentManager.Order> layerOrders=new ArrayList<>();
+                    for(var a:group.assignments())layerOrders.add(order(p,battlefield,a,i++,used));
+                    phases.add(new DeploymentManager.Phase("Layer "+group.layer()+" ("+group.type()+")",List.copyOf(layerOrders)));
+                }
                 List<DeploymentManager.Order> extra=new ArrayList<>();
                 for(int j=0;j<reserve.size();j++)extra.add(order(p,battlefield,new SlotAllocator.Assignment<>(plan.surplus().get(j),reserve.get(j)),i++,used));
                 if(!extra.isEmpty())phases.add(new DeploymentManager.Phase("Rear reserve",extra));

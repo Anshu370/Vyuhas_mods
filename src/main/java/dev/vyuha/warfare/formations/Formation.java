@@ -5,6 +5,8 @@ public interface Formation {
     String id();
     String displayName();
     int footprint();
+    default int width(){return footprint();}
+    default int length(){return footprint();}
     List<FormationSlot> slots();
     default int deploymentPhase(FormationSlot slot) { return 1; }
     default Map<TroopType,Integer> requirements() {

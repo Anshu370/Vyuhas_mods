@@ -20,7 +20,7 @@ public final class FormationCommands {
         preview.then(Commands.literal("line").then(Commands.argument("count",IntegerArgumentType.integer(2,40)).executes(c->FormationEngine.previewLine(c.getSource().getPlayerOrException(),IntegerArgumentType.getInteger(c,"count"),c.getSource()))));
         form.then(Commands.literal("line").then(Commands.argument("radius",IntegerArgumentType.integer(4,128)).executes(c->FormationEngine.deploy(c.getSource().getPlayerOrException(),IntegerArgumentType.getInteger(c,"radius"),null,false,c.getSource()))));
         for(Formation f:FormationRegistry.all()){
-            info.then(Commands.literal(f.id()).executes(c->{c.getSource().sendSuccess(()->Component.literal(f.displayName()+" "+f.footprint()+"x"+f.footprint()+"; "+f.slots().size()+" slots; "+f.requirements()),false);return 1;}));
+            info.then(Commands.literal(f.id()).executes(c->{c.getSource().sendSuccess(()->Component.literal(f.displayName()+" "+f.width()+"x"+f.length()+"; "+f.slots().size()+" slots; "+f.requirements()),false);return 1;}));
             preview.then(Commands.literal(f.id()).executes(c->FormationEngine.preview(c.getSource().getPlayerOrException(),f,c.getSource())));
             var node=Commands.literal(f.id());
             var direct=Commands.literal(f.id());
