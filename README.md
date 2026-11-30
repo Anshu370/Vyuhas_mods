@@ -1,8 +1,8 @@
-# Mahabharata Vyūha Warfare 1.3.2
+# Mahabharata Vyūha Warfare 1.3.3
 Forge 1.20.1 / Java 17. Common formation engine refactor based on the 1.1.2 Vajra geometry from the repository. No Recruits code bundled.
 
 ## Build
-Upload the contents (including `src`, Gradle files and `.github`) into your existing repository. If an existing build workflow has a different filename, keep just one workflow. Run the Forge build using GitHub Actions, or `gradle build --no-daemon` with Gradle 8.8 and Java 17. Remove older mod jars before installation. The metadata and Gradle version are both 1.3.2.
+Upload the contents (including `src`, Gradle files and `.github`) into your existing repository. If an existing build workflow has a different filename, keep just one workflow. Run the Forge build using GitHub Actions, or `gradle build --no-daemon` with Gradle 8.8 and Java 17. Remove older mod jars before installation. The metadata and Gradle version are both 1.3.3.
 
 ## Commands
 - `/vyuha list`
@@ -45,3 +45,7 @@ Assembly runs in separate phases: Horseman, Shieldman, Recruit, Bowman, Crossbow
 - `/vyuha assemble 128` uses compact staging 41 blocks closer to the command anchor; no empty Vajra footprint is reserved. Formation deployment retains its original rear staging area.
 - Routing is based on planned waypoint segments, not live navigation paths. Shared waypoints and native shortcuts can still cause congestion; this is not a guarantee of collision-free marching or exact synchronized lines.
 - Existing failure policy remains: exhausted retries stop the session safely. Forge compilation and live Minecraft validation remain necessary.
+
+## 1.3.3 mounted regiment priority
+Supersedes the previous staging layout and assembly order. Two columns and three rows: Nomads / Horsemen, Shieldmen / Recruits, Bowmen / Crossbowmen. Front means closest to the deployment anchor (smallest rearward depth). Nomads assemble first, followed by Horsemen, Shieldmen, Recruits, Bowmen, Crossbowmen. Empty categories are skipped by the scheduler. The two-column layout retains 8-block gaps between allocated regiment envelopes, 4-block mounted spacing and 3-block infantry spacing. The existing waypoint planner routes around earlier staging rectangles; native movement shortcuts and collisions remain possible. Compact assembly and formation staging share this layout; the 90% readiness threshold and existing route conflict checks are unchanged. Vajra geometry, final deployment order and commands are unchanged.
+Run MountedPriorityCheck alongside the four existing standalone tests. Full Forge compilation and live movement testing are pending.
