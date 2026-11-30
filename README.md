@@ -1,15 +1,15 @@
-# Mahabharata Vyūha Warfare 1.3.3
+# Mahabharata Vyūha Warfare 1.3.4
 Forge 1.20.1 / Java 17. Common formation engine refactor based on the 1.1.2 Vajra geometry from the repository. No Recruits code bundled.
 
 ## Build
-Upload the contents (including `src`, Gradle files and `.github`) into your existing repository. If an existing build workflow has a different filename, keep just one workflow. Run the Forge build using GitHub Actions, or `gradle build --no-daemon` with Gradle 8.8 and Java 17. Remove older mod jars before installation. The metadata and Gradle version are both 1.3.3.
+Upload the contents (including `src`, Gradle files and `.github`) into your existing repository. If an existing build workflow has a different filename, keep just one workflow. Run the Forge build using GitHub Actions, or `gradle build --no-daemon` with Gradle 8.8 and Java 17. Remove older mod jars before installation. The metadata and Gradle version are both 1.3.4.
 
 ## Commands
 - `/vyuha list`
 - `/vyuha info vajra`
-- `/vyuha count 64`
-- `/vyuha preview vajra` (brief green particles at safe target positions; same anchor as deployment)
-- `/vyuha form vajra partial 64` or `/vyuha form vajra full 64`
+- `/vyuha count 128`
+- `/vyuha preview vajra` (brief green particles at safe target positions; same anchor as instant deployment)
+- `/vyuha form vajra partial 128` or `/vyuha form vajra full 128`
 - `/vyuha form vajra 16` (legacy partial shortcut)
 - `/vyuha preview line 20`, `/vyuha form line 16`, `/vyuha release`
 
@@ -49,3 +49,8 @@ Assembly runs in separate phases: Horseman, Shieldman, Recruit, Bowman, Crossbow
 ## 1.3.3 mounted regiment priority
 Supersedes the previous staging layout and assembly order. Two columns and three rows: Nomads / Horsemen, Shieldmen / Recruits, Bowmen / Crossbowmen. Front means closest to the deployment anchor (smallest rearward depth). Nomads assemble first, followed by Horsemen, Shieldmen, Recruits, Bowmen, Crossbowmen. Empty categories are skipped by the scheduler. The two-column layout retains 8-block gaps between allocated regiment envelopes, 4-block mounted spacing and 3-block infantry spacing. The existing waypoint planner routes around earlier staging rectangles; native movement shortcuts and collisions remain possible. Compact assembly and formation staging share this layout; the 90% readiness threshold and existing route conflict checks are unchanged. Vajra geometry, final deployment order and commands are unchanged.
 Run MountedPriorityCheck alongside the four existing standalone tests. Full Forge compilation and live movement testing are pending.
+
+## 1.3.4 smart assembly reuse and transition (current behavior)
+Both sequential formation and standalone assembly use the same compact staging coordinates. The sequential battlefield center is moved forward from the assembly anchor by half the formation footprint plus 8 blocks (44 for Vajra without surplus), or farther if rear reserve depth requires clearance. The original assembly orientation is retained. Instant deployment and the existing preview command keep their original player-relative anchor; preview does not show the shifted sequential battlefield.
+After successful standalone assembly, an in-memory snapshot retains phase orders, UUIDs, dimension and frame. A subsequent sequential formation command reuses it only when the detected roster exactly matches, all troops are alive, commandable, correctly classified and within staging tolerance. Otherwise compact assembly runs again. Do not release between assemble and form when testing reuse. Cancel, release, logout, new deployment and server stop invalidate the saved assembly. Reuse skips assembly movement and keeps staging obstacles for final routing. The command still validates all final targets before movement.
+Waypoint arrival tolerances are 2.5 blocks mounted / 1.5 infantry; final formation slots 1.5 mounted / 1 infantry; staging tolerances unchanged. Retries replan from actual position. During final deployment, remaining same-category staging troops are included in padded obstacle rectangles; departing layer members are excluded. Final rings and moving units are not hard obstacles. Native navigation may still cut corners. Failure messages include category, UUID, waypoint number, target and distance. All seven final layers and 284 local Vajra positions are unchanged. No teleportation. Full Forge build and live testing are pending.
