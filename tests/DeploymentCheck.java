@@ -10,7 +10,7 @@ public class DeploymentCheck {
   var staging=RegimentAssembler.plan(groups,f.footprint());
   if(staging.size()!=284)throw new AssertionError("staging count");
   var ids=new HashSet<Integer>();
-  for(var a:staging){if(!ids.add(a.unit())||!groups.get(a.slot().type()).contains(a.unit())||a.slot().depth()<44)throw new AssertionError("staging membership/bounds");
+  for(var a:staging){if(!ids.add(a.unit())||!groups.get(a.slot().type()).contains(a.unit())||Math.max(Math.abs(a.slot().lateral()),Math.abs(a.slot().depth()))<44)throw new AssertionError("staging membership/bounds");
    for(var b:staging)if(!a.unit().equals(b.unit())){double d=Math.hypot(a.slot().lateral()-b.slot().lateral(),a.slot().depth()-b.slot().depth());double min=a.slot().type()==b.slot().type()?(RegimentAssembler.mounted(a.slot().type())?4:3):8;if(d<min-1e-8)throw new AssertionError("staging separation "+d);}}
   int[] count=new int[8];for(var s:f.slots())count[f.deploymentPhase(s)]++;
   if(!Arrays.equals(count,new int[]{0,12,32,40,12,64,80,44}))throw new AssertionError(Arrays.toString(count));

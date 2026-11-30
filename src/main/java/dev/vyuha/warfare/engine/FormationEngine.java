@@ -55,7 +55,8 @@ public final class FormationEngine {
         var groups=TroopDetector.group(units);
         Set<UUID> ids=new LinkedHashSet<>();for(Mob m:units)ids.add(m.getUUID());
         var reuse=form==null?null:DeploymentManager.reusable(p,ids);
-        final Frame f=reuse==null?frame(p,false):new Frame(reuse.anchor(),reuse.forward(),reuse.right());
+        final Frame f=reuse==null?new Frame(p.position(),frame(p,false).forward(),frame(p,false).right().scale(-1)):new Frame(reuse.anchor(),reuse.forward(),reuse.right());
+        final Frame battlefield=form==null?f:new Frame(f.anchor().add(f.forward().scale(form.footprint()/2.0+8)),f.forward(),f.right());
         int footprint=form==null?0:form.footprint();
         if(form!=null&&full){
             List<String> missing=new ArrayList<>();
@@ -66,11 +67,10 @@ public final class FormationEngine {
         int firstPhase=0;
         try {
             // Validate all staging and final targets before sending any orders.
-            var staging=RegimentAssembler.plan(groups,0);
+            var staging=RegimentAssembler.plan(groups,footprint);
             Set<Vec3> used=new HashSet<>(); List<DeploymentManager.Order> assembly=new ArrayList<>();
-            if(reuse!=null){phases.addAll(reuse.phases());firstPhase=phases.size();}
-            else {
-            for(var a:staging)assembly.add(order(p,f,a,assembly.size(),used));
+            {
+            for(var a:staging)assembly.add(order(p,battlefield,a,assembly.size(),used));
             for(TroopType type:RegimentAssembler.order()){
                 List<DeploymentManager.Order> regiment=assembly.stream().filter(o->o.type()==type)
                     .sorted(Comparator.comparingDouble((DeploymentManager.Order o)->o.target().subtract(f.anchor()).dot(f.forward())).reversed()).toList();
@@ -82,8 +82,9 @@ public final class FormationEngine {
             if(form!=null){
                 var plan=SlotAllocator.allocate(groups,form.slots().stream().sorted(Comparator.comparingInt(form::deploymentPhase)).toList());
                 var reserve=ReserveManager.slots(plan.surplus().size(),footprint);
-                double shift=MovementPolicy.forwardShift(footprint,reserve);
-                Frame battlefield=new Frame(f.anchor().add(f.forward().scale(shift)),f.forward(),f.right());
+                double rear=staging.stream().mapToDouble(a->-a.slot().depth()).max().orElse(footprint/2.0);
+                double reserveShift=Math.max(0,rear+8-(footprint/2.0+6));
+                reserve=reserve.stream().map(a->new FormationSlot(a.type(),a.lateral(),-a.depth()-reserveShift)).toList();
                 if(full)for(var slot:form.slots())if(safe(p.serverLevel(),battlefield.world(slot))==null)throw new IllegalArgumentException("unsafe full formation slot");
                 used.clear(); Map<Integer,List<DeploymentManager.Order>> layers=new TreeMap<>(); int i=0;
                 for(var a:plan.assignments())layers.computeIfAbsent(form.deploymentPhase(a.slot()),k->new ArrayList<>()).add(order(p,battlefield,a,i++,used));
@@ -93,9 +94,9 @@ public final class FormationEngine {
                 if(!extra.isEmpty())phases.add(new DeploymentManager.Phase("Rear reserve",extra));
             }
         }catch(IllegalArgumentException e){src.sendFailure(Component.literal("Deployment cancelled before movement: "+e.getMessage()));return 0;}
-        if(reuse!=null)src.sendSuccess(()->Component.literal("Reusing assembled regiments; deploying ahead of original assembly anchor."),false);
+        if(reuse!=null)src.sendSuccess(()->Component.literal("Reusing assembly anchor; repositioning roster into three-sided staging."),false);
         ACTIVE.put(p.getUUID(),new State(p.serverLevel().dimension().location().toString(),new ArrayList<>(ids)));
-        DeploymentManager.start(p,phases,ids,f.anchor(),f.forward(),f.right(),firstPhase);return units.size();
+        DeploymentManager.start(p,phases,ids,f.anchor(),f.forward(),f.right(),firstPhase,full);return units.size();
     }
     private static DeploymentManager.Order order(ServerPlayer p,Frame f,SlotAllocator.Assignment<Mob> a,int index,Set<Vec3> used){
         Vec3 target=safe(p.serverLevel(),f.world(a.slot()));

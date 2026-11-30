@@ -27,12 +27,14 @@ public final class DeploymentManager {
         var a=ASSEMBLED.get(p.getUUID());
         if(a==null||a.level()!=p.serverLevel()||!a.ids().equals(ids))return null;
         for(Phase ph:a.phases())for(Order o:ph.orders()){
-            if(!(a.level().getEntity(o.id()) instanceof Mob m)||!m.isAlive()||!RecruitsAdapter.canCommand(m,p)||RecruitsAdapter.classify(m)!=o.type()||m.position().distanceTo(o.target())>tolerance(o.type(),true,false))return null;
+            if(!(a.level().getEntity(o.id()) instanceof Mob m)||!m.isAlive()||!RecruitsAdapter.canCommand(m,p)||RecruitsAdapter.classify(m)!=o.type()||!arrived(m,o.target(),tolerance(o.type(),true,false)))return null;
         }
         return a;
     }
     private static double tolerance(TroopType t,boolean assembly,boolean waypoint){return MovementPolicy.tolerance(t,assembly,waypoint);}
 
+    private static Vec3 ground(Mob m){return m.getVehicle()!=null?m.getVehicle().position():m.position();}
+    private static boolean arrived(Mob m,Vec3 target,double tol){Vec3 d=ground(m).subtract(target);return MovementPolicy.arrived(d.x,d.y,d.z,tol);}
     private static final int INTERVAL=10, TIMEOUT=6000, STUCK=300, RETRIES=5;
     private static final class Moving {
         final Order order; List<Vec3> route; final int phase,started; final boolean assembly; int waypoint; double best=Double.POSITIVE_INFINITY; int lastProgress,retries,stable;
@@ -41,12 +43,13 @@ public final class DeploymentManager {
     }
     private static final class Session {
         final ServerLevel level; final Vec3 anchor,forward,right; final List<Phase> phases; final Set<UUID> ids;
+        final Set<UUID> failed=new HashSet<>(); final boolean full;
         final List<Moving> moving=new ArrayList<>(); int phase,cursor,tick,phaseStart;
-        Session(ServerLevel level,List<Phase> phases,Set<UUID> ids,Vec3 anchor,Vec3 forward,Vec3 right){this.level=level;this.phases=phases;this.ids=ids;this.anchor=anchor;this.forward=forward;this.right=right;}
+        Session(ServerLevel level,List<Phase> phases,Set<UUID> ids,Vec3 anchor,Vec3 forward,Vec3 right,boolean full){this.full=full;this.level=level;this.phases=phases;this.ids=ids;this.anchor=anchor;this.forward=forward;this.right=right;}
     }
     public static boolean active(ServerPlayer p){return SESSIONS.containsKey(p.getUUID());}
-    public static void start(ServerPlayer p,List<Phase> phases,Set<UUID> ids,Vec3 anchor,Vec3 forward,Vec3 right,int firstPhase){
-        Session session=new Session(p.serverLevel(),List.copyOf(phases),Set.copyOf(ids),anchor,forward,right);
+    public static void start(ServerPlayer p,List<Phase> phases,Set<UUID> ids,Vec3 anchor,Vec3 forward,Vec3 right,int firstPhase,boolean full){
+        Session session=new Session(p.serverLevel(),List.copyOf(phases),Set.copyOf(ids),anchor,forward,right,full);
         forget(p);
         session.phase=firstPhase;
         if(firstPhase==0)freeze(session,p);
@@ -54,9 +57,9 @@ public final class DeploymentManager {
         message(p,"Starting "+phases.get(firstPhase).name()+" ("+phases.get(firstPhase).orders().size()+" troops)");
     }
     private static void message(ServerPlayer p,String text){p.sendSystemMessage(Component.literal("[Vyuha] "+text));}
-    public static String status(ServerPlayer p){Session s=SESSIONS.get(p.getUUID());if(s==null)return ASSEMBLED.containsKey(p.getUUID())?"Assembly complete; saved regiments will be revalidated on formation command.":"No active deployment."; Phase ph=s.phases.get(s.phase);long current=s.moving.stream().filter(m->m.phase==s.phase).count();return ph.name()+" | phase "+(s.phase+1)+"/"+s.phases.size()+" | orders issued "+s.cursor+"/"+ph.orders().size()+" | settled "+(s.cursor-current)+" | earlier travellers "+(s.moving.size()-current);}
+    public static String status(ServerPlayer p){Session s=SESSIONS.get(p.getUUID());if(s==null)return ASSEMBLED.containsKey(p.getUUID())?"Assembly complete; saved regiments will be revalidated on formation command.":"No active deployment."; Phase ph=s.phases.get(s.phase);long current=s.moving.stream().filter(m->m.phase==s.phase).count();return ph.name()+" | phase "+(s.phase+1)+"/"+s.phases.size()+" | orders issued "+s.cursor+"/"+ph.orders().size()+" | settled "+(s.cursor-current-ph.orders().stream().filter(o->s.failed.contains(o.id())).count())+" | failed "+s.failed.size()+" | earlier travellers "+(s.moving.size()-current);}
     public static int cancel(ServerPlayer p){forget(p);Session s=SESSIONS.remove(p.getUUID());if(s==null)return 0;freeze(s,p);message(p,"Deployment cancelled. Use /vyuha release to clear tracked troops.");return 1;}
-    private static void freeze(Session s,ServerPlayer p){for(UUID id:s.ids){if(s.level.getEntity(id) instanceof Mob m && m.isAlive() && RecruitsAdapter.canCommand(m,p)){RecruitsAdapter.assign(m,p,m.position(),0);}}}
+    private static void freeze(Session s,ServerPlayer p){for(UUID id:s.ids){if(s.level.getEntity(id) instanceof Mob m && m.isAlive() && RecruitsAdapter.canCommand(m,p)){RecruitsAdapter.assign(m,p,ground(m),0);}}}
     private static void fail(Session s,ServerPlayer p,String reason){SESSIONS.remove(p.getUUID());freeze(s,p);message(p,"Stopped: "+reason+". Use /vyuha release or redeploy.");}
     @SubscribeEvent public static void tick(TickEvent.ServerTickEvent event){
         if(event.phase!=TickEvent.Phase.END)return;
@@ -77,16 +80,17 @@ public final class DeploymentManager {
             Moving m=it.next();
             if(!(s.level.getEntity(m.order.id()) instanceof Mob unit)||!unit.isAlive()||!RecruitsAdapter.canCommand(unit,p)){fail(s,p,"recruit unavailable or no longer commandable: "+m.order.id());return;}
             if(s.tick-m.started>=TIMEOUT){fail(s,p,"travel timeout: "+m.order.id());return;}
-            double distance=unit.position().distanceTo(m.target());
+            Vec3 delta=ground(unit).subtract(m.target());
+            double distance=Math.hypot(delta.x,delta.z);
             double tolerance=tolerance(m.order.type(),m.assembly,m.waypoint<m.route.size()-1);
-            if(distance<=tolerance){if(++m.stable>=2){
+            if(arrived(unit,m.target(),tolerance)){if(++m.stable>=2){
                 if(m.waypoint+1==m.route.size()){it.remove();continue;}
                 m.waypoint++;m.stable=0;m.best=Double.POSITIVE_INFINITY;m.lastProgress=s.tick;m.retries=0;
                 if(!RecruitsAdapter.assign(unit,p,m.target(),m.order.index())){fail(s,p,"waypoint assignment failed");return;}continue;
             }}else m.stable=0;
             if(distance<m.best-.25){m.best=distance;m.lastProgress=s.tick;}
             if(s.tick-m.lastProgress>=STUCK){
-                if(m.retries>=RETRIES){fail(s,p,"recruit stuck in "+s.phases.get(m.phase).name()+": "+m.order.type()+" "+m.order.id()+"; waypoint "+(m.waypoint+1)+"/"+m.route.size()+"; distance "+String.format(Locale.ROOT,"%.1f",distance)+"; target "+m.target());return;}
+                if(m.retries>=RETRIES){if(!s.full&&!m.assembly&&s.phases.get(m.phase).name().startsWith("Layer")){s.failed.add(m.order.id());RecruitsAdapter.assign(unit,p,ground(unit),m.order.index());message(p,"Unsettled "+m.order.type()+" "+m.order.id()+"; slot left incomplete");it.remove();continue;}fail(s,p,"recruit stuck in "+s.phases.get(m.phase).name()+": "+m.order.type()+" "+m.order.id()+"; waypoint "+(m.waypoint+1)+"/"+m.route.size()+"; distance "+String.format(Locale.ROOT,"%.1f",distance)+"; vertical difference "+String.format(Locale.ROOT,"%.1f",delta.y)+"; target "+m.target());return;}
                 try{m.route=route(s,unit,m.order,m.phase);m.waypoint=0;m.stable=0;}catch(IllegalArgumentException ex){fail(s,p,"retry route: "+ex.getMessage());return;}
                 if(!RecruitsAdapter.assign(unit,p,m.target(),m.order.index())){fail(s,p,"native retry failed");return;}
                 m.retries++;m.lastProgress=s.tick;m.best=Double.POSITIVE_INFINITY;
@@ -103,7 +107,7 @@ public final class DeploymentManager {
                 List<Vec3> path;
                 try{path=route(s,unit,o,s.phase);}catch(IllegalArgumentException ex){fail(s,p,ex.getMessage());return;}
                 Moving next=new Moving(o,s.tick,path,s.phase,assembly);
-                if(assembly&&conflicts(s,unit.position(),path))return;
+                if(assembly&&conflicts(s,ground(unit),path))return;
                 planned.add(next);
             }
             for(Moving m:planned){
@@ -113,7 +117,7 @@ public final class DeploymentManager {
             }
         }
         long current=s.moving.stream().filter(m->m.phase==s.phase).count();
-        int settled=ph.orders().size()-(int)current;
+        int settled=ph.orders().size()-(int)current-(int)ph.orders().stream().filter(o->s.failed.contains(o.id())).count();
         boolean nextAssembly=s.phase+1<s.phases.size()&&s.phases.get(s.phase+1).name().startsWith("Assembling");
         // Only assembly phases can overlap. The final assembly and all layers
         // require actual arrival of every outstanding traveller.
@@ -122,14 +126,14 @@ public final class DeploymentManager {
             message(p,ph.name()+": "+settled+"/"+ph.orders().size()+" settled; "+s.moving.size()+" total still travelling");
             if(++s.phase==s.phases.size()){SESSIONS.remove(p.getUUID());
                 if(s.phases.stream().allMatch(q->q.name().startsWith("Assembling")))ASSEMBLED.put(p.getUUID(),new AssemblySnapshot(s.level,s.anchor,s.forward,s.right,s.phases,s.ids));
-                message(p,"Deployment complete.");return;}
+                message(p,s.failed.isEmpty()?"Deployment complete.":"Deployment incomplete: "+s.failed.size()+" troops did not reach their assigned slots.");return;}
             s.cursor=0;s.phaseStart=s.tick;message(p,"Starting "+s.phases.get(s.phase).name());
         }
     }
     private static boolean conflicts(Session s,Vec3 start,List<Vec3> path){
         for(Moving m:s.moving){
             if(!(s.level.getEntity(m.order.id()) instanceof Mob unit))return true;
-            var a=local(s,start);var b=local(s,unit.position());
+            var a=local(s,start);var b=local(s,ground(unit));
             List<WaypointPlanner.Point> next=path.stream().map(v->local(s,v)).toList();
             List<WaypointPlanner.Point> remaining=m.route.subList(m.waypoint,m.route.size()).stream().map(v->local(s,v)).toList();
             if(AssemblyPolicy.routesConflict(a,next,b,remaining,4.0))return true;
@@ -149,7 +153,7 @@ public final class DeploymentManager {
             double padding=s.phases.get(orderPhase).name().startsWith("Assembling")?2:(RegimentAssembler.mounted(order.type())?3.5:2.5);
             if(Double.isFinite(minX))zones.add(new WaypointPlanner.Zone(minX-padding,minZ-padding,maxX+padding,maxZ+padding));
         }
-        var path=WaypointPlanner.route(local(s,unit.position()),local(s,order.target()),zones);List<Vec3> result=new ArrayList<>();
+        var path=WaypointPlanner.route(local(s,ground(unit)),local(s,order.target()),zones);List<Vec3> result=new ArrayList<>();
         for(int i=0;i<path.size()-1;i++){
             var q=path.get(i);Vec3 v=s.anchor.add(s.right.scale(q.x())).subtract(s.forward.scale(q.z()));
             int x=(int)Math.floor(v.x),z=(int)Math.floor(v.z);var b=new net.minecraft.core.BlockPos(x,s.level.getMinBuildHeight(),z);
